@@ -31,6 +31,11 @@ const BusinessSignup = () => {
       return;
     }
 
+    if (!formData.businessName.trim()) {
+      toast.error("Please enter your business name");
+      return;
+    }
+
     setLoading(true);
 
     try {
@@ -43,14 +48,33 @@ const BusinessSignup = () => {
         }
       });
 
-      if (signUpError) throw signUpError;
-      if (!authData.user) throw new Error("No user returned");
+      if (signUpError) {
+        console.error('Auth signup error:', signUpError);
+        if (signUpError.message.includes('already registered')) {
+          throw new Error("This email is already registered. Please sign in instead.");
+        }
+        throw new Error(signUpError.message || "Failed to create account");
+      }
+      
+      if (!authData.user) {
+        throw new Error("Account creation failed. Please try again.");
+      }
 
       // Generate business code
       const { data: codeData, error: codeError } = await supabase
         .rpc('generate_business_code');
 
-      if (codeError) throw codeError;
+      if (codeError) {
+        console.error('Business code generation error:', codeError);
+        // Clean up auth user if code generation fails
+        await supabase.auth.signOut();
+        throw new Error("Failed to generate business code. Please try again.");
+      }
+
+      if (!codeData) {
+        await supabase.auth.signOut();
+        throw new Error("Failed to generate business code. Please try again.");
+      }
 
       // Create business
       const { error: businessError } = await supabase
@@ -62,16 +86,33 @@ const BusinessSignup = () => {
           owner_user_id: authData.user.id
         });
 
-      if (businessError) throw businessError;
+      if (businessError) {
+        console.error('Business creation error:', businessError);
+        // Clean up auth user if business creation fails
+        await supabase.auth.signOut();
+        if (businessError.message.includes('duplicate') || businessError.message.includes('unique')) {
+          throw new Error("A business with this email already exists.");
+        }
+        throw new Error("Failed to create business. Please try again.");
+      }
 
       // Create business owner profile
-      const { data: businessData } = await supabase
+      const { data: businessData, error: fetchError } = await supabase
         .from('businesses')
         .select('id')
         .eq('owner_user_id', authData.user.id)
-        .single();
+        .maybeSingle();
 
-      if (!businessData) throw new Error("Business not found");
+      if (fetchError) {
+        console.error('Business fetch error:', fetchError);
+        await supabase.auth.signOut();
+        throw new Error("Failed to retrieve business information. Please try again.");
+      }
+
+      if (!businessData) {
+        await supabase.auth.signOut();
+        throw new Error("Business not found. Please try again.");
+      }
 
       const { error: profileError } = await supabase
         .from('profiles')
@@ -83,7 +124,11 @@ const BusinessSignup = () => {
           user_type: 'business_owner'
         });
 
-      if (profileError) throw profileError;
+      if (profileError) {
+        console.error('Profile creation error:', profileError);
+        await supabase.auth.signOut();
+        throw new Error("Failed to create business profile. Please try again.");
+      }
 
       toast.success(`Welcome! Your business code is: ${codeData}`);
       navigate('/business/dashboard');

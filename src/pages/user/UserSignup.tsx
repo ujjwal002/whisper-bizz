@@ -32,6 +32,16 @@ const UserSignup = () => {
       return;
     }
 
+    if (!formData.fullName.trim()) {
+      toast.error("Please enter your full name");
+      return;
+    }
+
+    if (!formData.businessCode.trim() || !formData.businessCode.startsWith('BIZ-')) {
+      toast.error("Please enter a valid business code starting with BIZ-");
+      return;
+    }
+
     setLoading(true);
 
     try {
@@ -40,10 +50,15 @@ const UserSignup = () => {
         .from('businesses')
         .select('id')
         .eq('business_code', formData.businessCode.toUpperCase())
-        .single();
+        .maybeSingle();
 
-      if (businessError || !businessData) {
-        throw new Error("Invalid business code");
+      if (businessError) {
+        console.error('Business verification error:', businessError);
+        throw new Error("Unable to verify business code. Please try again.");
+      }
+
+      if (!businessData) {
+        throw new Error("Business code not found. Please check with your business and try again.");
       }
 
       // Sign up the user
@@ -55,8 +70,17 @@ const UserSignup = () => {
         }
       });
 
-      if (signUpError) throw signUpError;
-      if (!authData.user) throw new Error("No user returned");
+      if (signUpError) {
+        console.error('Auth signup error:', signUpError);
+        if (signUpError.message.includes('already registered')) {
+          throw new Error("This email is already registered. Please sign in instead.");
+        }
+        throw new Error(signUpError.message || "Failed to create account");
+      }
+      
+      if (!authData.user) {
+        throw new Error("Account creation failed. Please try again.");
+      }
 
       // Create user profile
       const { error: profileError } = await supabase
@@ -69,7 +93,12 @@ const UserSignup = () => {
           user_type: 'user'
         });
 
-      if (profileError) throw profileError;
+      if (profileError) {
+        console.error('Profile creation error:', profileError);
+        // Clean up auth user if profile creation fails
+        await supabase.auth.signOut();
+        throw new Error("Failed to create user profile. Please try again.");
+      }
 
       // Create default chat preference
       const { error: prefError } = await supabase
@@ -80,7 +109,11 @@ const UserSignup = () => {
           use_ai_reply: true
         });
 
-      if (prefError) throw prefError;
+      if (prefError) {
+        console.error('Chat preference creation error:', prefError);
+        // Don't fail signup if preference creation fails - it can be created later
+        console.warn('Chat preference not created, but signup succeeded');
+      }
 
       toast.success("Account created successfully!");
       navigate('/user/chat');
@@ -114,7 +147,12 @@ const UserSignup = () => {
               value={formData.businessCode}
               onChange={(e) => setFormData({ ...formData, businessCode: e.target.value.toUpperCase() })}
               required
+              maxLength={16}
+              className="font-mono"
             />
+            <p className="text-xs text-muted-foreground">
+              You should have received this code from your business. It starts with "BIZ-".
+            </p>
           </div>
 
           <div className="space-y-2">

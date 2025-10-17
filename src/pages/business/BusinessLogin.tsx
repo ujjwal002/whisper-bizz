@@ -26,18 +26,39 @@ const BusinessLogin = () => {
         password: formData.password
       });
 
-      if (error) throw error;
+      if (error) {
+        console.error('Login error:', error);
+        if (error.message.includes('Invalid login credentials')) {
+          throw new Error("Invalid email or password. Please try again.");
+        }
+        throw new Error(error.message || "Failed to sign in");
+      }
+
+      if (!data.user) {
+        throw new Error("Sign in failed. Please try again.");
+      }
 
       // Verify user is a business owner
-      const { data: profile } = await supabase
+      const { data: profile, error: profileError } = await supabase
         .from('profiles')
         .select('user_type')
         .eq('id', data.user.id)
-        .single();
+        .maybeSingle();
 
-      if (profile?.user_type !== 'business_owner') {
+      if (profileError) {
+        console.error('Profile verification error:', profileError);
         await supabase.auth.signOut();
-        throw new Error("This account is not a business account");
+        throw new Error("Unable to verify account type. Please try again.");
+      }
+
+      if (!profile) {
+        await supabase.auth.signOut();
+        throw new Error("Account profile not found. Please contact support.");
+      }
+
+      if (profile.user_type !== 'business_owner') {
+        await supabase.auth.signOut();
+        throw new Error("This account is not a business account. Please use the user login.");
       }
 
       toast.success("Welcome back!");
